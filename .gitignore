@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+narrate-extension.zip
+extension/ort/
+extension/tts-worker.js
