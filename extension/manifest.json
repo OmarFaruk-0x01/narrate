@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Narrate",
-  "version": "0.1.2",
+  "version": "1.0.0",
   "description": "Reads articles and blog posts aloud with the Kokoro voice model, running entirely in your browser.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "offscreen", "storage", "contextMenus"],
