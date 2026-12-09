@@ -36,10 +36,12 @@ self.toggle = toggle;
 chrome.action.onClicked.addListener(toggle);
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'read-from-here',
-    title: 'Read aloud from here',
-    contexts: ['selection'],
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'read-from-here',
+      title: 'Read aloud from here',
+      contexts: ['selection'],
+    });
   });
 });
 
@@ -62,6 +64,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return;
   }
 
+  if (!sender.tab?.id) {
+    respond({ ok: false });
+    return;
+  }
   const forward = { ...message, tabId: sender.tab.id };
   const sent = message.type === 'start' ? ensureOffscreen().then(() => toOffscreen(forward)) : toOffscreen(forward);
   sent.then((reply) => respond(reply ?? { ok: false }), () => respond({ ok: false }));
