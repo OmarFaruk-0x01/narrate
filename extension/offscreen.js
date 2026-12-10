@@ -1,9 +1,11 @@
-const AHEAD = 4;
+const AHEAD = 2;
+const IDLE_CLOSE_MS = 60000;
 const ctx = new AudioContext();
 const worker = new Worker('tts-worker.js' + location.search, { type: 'module' });
 const waiting = new Map();
 let session = null;
 let requests = 0;
+let idleTimer = 0;
 
 worker.onmessage = ({ data }) => {
   if (data.type === 'progress') {
@@ -40,16 +42,33 @@ function emit(s, name, extra = {}) {
     .catch(() => {});
 }
 
+function clearClose() {
+  clearTimeout(idleTimer);
+  idleTimer = 0;
+}
+
+function scheduleClose() {
+  clearClose();
+  idleTimer = setTimeout(() => {
+    if (!session) window.close();
+  }, IDLE_CLOSE_MS);
+}
+
 function kill(notify) {
   const s = session;
   if (!s) return;
   session = null;
+  worker.postMessage({ type: 'cancel', before: requests + 1 });
+  for (const request of waiting.values()) request.reject(new Error('cancelled'));
+  waiting.clear();
   for (const source of s.sources) {
     source.onended = null;
     try {
       source.stop();
     } catch {}
   }
+  ctx.suspend().catch(() => {});
+  scheduleClose();
   if (notify) emit(s, 'stopped');
 }
 
@@ -98,6 +117,8 @@ function pump(s) {
       s.times.delete(index);
       if (s.cur >= s.chunks.length) {
         session = null;
+        ctx.suspend().catch(() => {});
+        scheduleClose();
         emit(s, 'ended');
         return;
       }
@@ -119,6 +140,7 @@ function announce(s) {
 }
 
 function start(m) {
+  clearClose();
   kill(session !== null && session.tabId !== m.tabId);
   session = {
     tabId: m.tabId,

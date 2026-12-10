@@ -84,6 +84,7 @@
   let voice = 'af_heart';
   let speed = 1;
   let ui = null;
+  let opening = false;
   let lastUserScroll = 0;
   let words = null;
 
@@ -93,6 +94,7 @@
       : el.offsetParent !== null;
 
   function findRoot() {
+    if (!document.body) return null;
     const score = new Map();
     let total = 0;
     for (const p of document.querySelectorAll(TEXT_LEAVES)) {
@@ -137,7 +139,7 @@
     let cut = false;
     const take = (node) => {
       const parent = node.parentElement;
-      if (parent.closest(SILENT)) return;
+      if (!parent || parent.closest(SILENT)) return;
       if (codeLike(parent)) {
         cut = true;
         return;
@@ -170,6 +172,7 @@
 
   function collectBlocks() {
     const root = findRoot();
+    if (!root) return [];
     const rootLength = root.textContent.length;
     const found = [];
     const push = (parts, minLength) => {
@@ -196,7 +199,7 @@
           continue;
         }
         if (noisy(node, rootLength) || !visible(node)) continue;
-        if (node.querySelector(NESTED)) {
+        if (node.childElementCount > 0 && node.querySelector(NESTED)) {
           flush();
           walk(node);
         } else if (BLOCK_TAGS.has(node.tagName)) {
@@ -554,7 +557,7 @@
 
   function indexFromSelection() {
     const selection = getSelection();
-    if (!selection || selection.isCollapsed || !selection.toString().trim()) return 0;
+    if (!selection || !selection.rangeCount || selection.isCollapsed || !selection.toString().trim()) return 0;
     const selected = selection.getRangeAt(0);
     const found = chunks.findIndex((chunk) => {
       const range = rangeOf(chunk);
@@ -589,26 +592,35 @@
   const onUserScroll = () => (lastUserScroll = Date.now());
 
   async function open() {
-    const saved = await chrome.storage.local.get({ voice: 'af_heart', speed: 1 });
-    voice = saved.voice;
-    speed = saved.speed;
-    const googleDoc = location.hostname === 'docs.google.com' && location.pathname.match(GOOGLE_DOC);
-    blocks = googleDoc ? await googleDocBlocks(googleDoc[1]) : collectBlocks();
-    chunks = blocks.flatMap(chunkBlock);
-    totalChars = chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
-    index = 0;
-    ui = buildWidget();
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
-    document.addEventListener('click', onAltClick, true);
-    for (const type of ['wheel', 'touchmove', 'keydown']) addEventListener(type, onUserScroll, { passive: true });
-    if (!chunks.length) {
-      setState('error', 'No readable article text found on this page.');
-      return;
+    if (opening || ui) return;
+    opening = true;
+    try {
+      const saved = await chrome.storage.local.get({ voice: 'af_heart', speed: 1 });
+      if (!opening) return;
+      voice = saved.voice;
+      speed = saved.speed;
+      const googleDoc = location.hostname === 'docs.google.com' && location.pathname.match(GOOGLE_DOC);
+      blocks = googleDoc ? await googleDocBlocks(googleDoc[1]) : collectBlocks();
+      if (!opening) return;
+      chunks = blocks.flatMap(chunkBlock);
+      totalChars = chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
+      index = 0;
+      ui = buildWidget();
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
+      document.addEventListener('click', onAltClick, true);
+      for (const type of ['wheel', 'touchmove', 'keydown']) addEventListener(type, onUserScroll, { passive: true });
+      if (!chunks.length) {
+        setState('error', 'No readable article text found on this page.');
+        return;
+      }
+      play(indexFromSelection());
+    } finally {
+      opening = false;
     }
-    play(indexFromSelection());
   }
 
   function close() {
+    opening = false;
     send({ type: 'stop' });
     sid++;
     state = 'idle';
@@ -648,7 +660,7 @@
   }
 
   chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'toggle') ui ? close() : open();
+    if (message.type === 'toggle') ui || opening ? close() : open();
     else if (message.type === 'toggle-pause') ui ? toggleMain() : open();
     else if (message.type === 'event') onEvent(message);
   });

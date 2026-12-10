@@ -40,7 +40,7 @@ Needs Chrome, Edge, Brave or another Chromium browser, version 116 or newer.
 ## Use
 
 - Click the toolbar icon (or press `Alt+Shift+R`) on an article. Click again to close.
-- The first run downloads the voice model once (about 330 MB with WebGPU, about 160 MB without).
+- The first run downloads the voice model once (about 90–100 MB).
 - `Alt+Shift+P` pauses and resumes.
 - Select some text before starting, or right-click a selection and choose **Read aloud from here**, to start there.
 - Hold `Alt` and click a word to jump to its sentence.
