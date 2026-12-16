@@ -11,11 +11,15 @@ const STOP = /[,.;:!?…]/;
 const WORD_STOP = /[,.;:!?…]["'”’)\]]*$/;
 
 env.wasmPaths = new URL('ort/', self.location.href).href;
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+}
 
 const sizes = new Map();
 let loading = null;
 let captured = null;
 let chain = Promise.resolve();
+let cancelledBefore = 0;
 
 function progress(report) {
   if (report.status === 'progress' && report.file.endsWith('.onnx')) {
@@ -23,11 +27,13 @@ function progress(report) {
   }
 }
 
-async function hasGpu() {
+async function gpuAdapter() {
   try {
-    return Boolean(await navigator.gpu?.requestAdapter());
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (!adapter || adapter.info?.isFallbackAdapter) return null;
+    return adapter;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -40,12 +46,13 @@ function capture(tts, device) {
 
 async function load() {
   const forced = new URL(self.location.href).searchParams.get('device');
-  if (forced !== 'wasm' && (await hasGpu())) {
+  const adapter = forced === 'wasm' ? null : await gpuAdapter();
+  if (adapter?.features?.has('shader-f16')) {
     try {
-      return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'fp32', device: 'webgpu', progress_callback: progress }), 'webgpu');
+      return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'q4f16', device: 'webgpu', progress_callback: progress }), 'webgpu');
     } catch {}
   }
-  return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'fp16', device: 'wasm', progress_callback: progress }), 'wasm');
+  return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm', progress_callback: progress }), 'wasm');
 }
 
 function trim(samples) {
@@ -71,6 +78,7 @@ function byLetters(words, length) {
 async function sizeOf(word, language) {
   const key = language + word;
   if (!sizes.has(key)) {
+    if (sizes.size >= 5000) sizes.clear();
     let size = 1;
     try {
       const sounds = (await phonemize(word, language)).join('');
@@ -88,6 +96,7 @@ async function wordStarts(words, phonemes, durations, length, language) {
 
   let sum = 0;
   for (const d of durations) sum += Number(d);
+  if (!Number.isFinite(sum) || sum <= 0) return byLetters(words, length);
   const scale = length / sum;
   const sounds = [];
   const cuts = [0];
@@ -173,5 +182,12 @@ async function speak({ id, text, voice, speed }) {
 }
 
 self.onmessage = (event) => {
-  chain = chain.then(() => speak(event.data));
+  if (event.data.type === 'cancel') {
+    cancelledBefore = Math.max(cancelledBefore, event.data.before);
+    return;
+  }
+  chain = chain.then(() => {
+    if (event.data.id < cancelledBefore) return;
+    return speak(event.data);
+  });
 };
